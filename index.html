@@ -120,23 +120,21 @@
 <body>
   <div class="flash" id="flash"></div>
 
-  <!-- 強制輸入暱稱彈窗 -->
   <div class="modal-bg" id="nameModal">
     <div class="modal">
       <h2>🎯 Dust 2 中門對狙</h2>
-      <p>輸入你的暱稱才能開始挑戰，成績會自動記錄進排行榜（也可以隨時按右上角改名）。</p>
+      <p>輸入你的暱稱才能開始挑戰，成績會同步到共用排行榜（也可以隨時按右上角改名）。</p>
       <input type="text" id="nicknameInput" maxlength="12" placeholder="例如：東海狙神、阿明..." />
       <button class="btn btn-primary" id="startNameBtn">開始挑戰</button>
     </div>
   </div>
 
-  <!-- 排行榜彈窗 -->
   <div class="modal-bg hidden" id="rankModal">
     <div class="modal">
       <h2>🏆 反應速度排行榜</h2>
-      <p id="rankSummary">本機紀錄（分享網址後，各自瀏覽器會保留自己的最佳成績與排名）</p>
+      <p id="rankSummary">載入中...</p>
       <div class="rank-list" id="rankList"></div>
-      <button class="btn btn-secondary" id="clearRankBtn">清除本機紀錄</button>
+      <button class="btn btn-secondary" id="clearRankBtn">清除本機快取</button>
       <button class="btn btn-primary" style="margin-top:8px;" id="closeRankBtn">返回遊戲</button>
     </div>
   </div>
@@ -160,7 +158,6 @@
     </div>
 
     <div class="scope-wrap" id="scopeArea">
-      <!-- Dust 2 中門背景 SVG -->
       <svg class="scene" viewBox="0 0 400 400" preserveAspectRatio="xMidYMid slice">
         <defs>
           <linearGradient id="woodL" x1="0" y1="0" x2="1" y2="0">
@@ -183,13 +180,10 @@
         <rect x="248" y="185" width="152" height="26" fill="#3a332d"/>
       </svg>
 
-      <!-- 獨立敵人圖層 -->
       <svg class="enemy-layer" id="enemyLayer" viewBox="0 0 400 400" preserveAspectRatio="xMidYMid slice">
         <g transform="translate(200, 212)">
-          <!-- 身體 -->
           <path d="M-24,32 C-24,10 -14,2 0,2 C14,2 24,10 24,32 Z" fill="#d6c5b3" stroke="#3b2f24" stroke-width="2"/>
           <path d="M-12,6 L-6,32 M12,6 L6,32" stroke="#6b5845" stroke-width="4"/>
-          <!-- 頭部 / 頭套 -->
           <ellipse cx="0" cy="-12" rx="11" ry="13" fill="#2a2623"/>
           <rect x="-7" y="-17" width="14" height="5" rx="2" fill="#d4a373"/>
           <circle cx="-3.5" cy="-14.5" r="1.3" fill="#111"/>
@@ -209,7 +203,9 @@
   </div>
 
   <script>
+    const LEADERBOARD_API_URL = "https://script.google.com/macros/s/AKfycbz0e55EDN7eDmgkVpGXnWpC1P66fDZMdwNOhI6p0p3RUSokz-VkfOXXtIh611JTQOtI/exec";
     const STORAGE_KEY = "cs2_mid_door_scores_v2";
+
     const nameModal = document.getElementById("nameModal");
     const nicknameInput = document.getElementById("nicknameInput");
     const startNameBtn = document.getElementById("startNameBtn");
@@ -224,13 +220,14 @@
     const flash = document.getElementById("flash");
 
     const rankModal = document.getElementById("rankModal");
+    const rankSummary = document.getElementById("rankSummary");
     const openRankBtn = document.getElementById("openRankBtn");
     const closeRankBtn = document.getElementById("closeRankBtn");
     const clearRankBtn = document.getElementById("clearRankBtn");
     const rankList = document.getElementById("rankList");
 
     let playerName = "";
-    let state = "IDLE"; // IDLE, WAITING, GO
+    let state = "IDLE";
     let timer = null;
     let goTime = 0;
     let hits = 0;
@@ -260,31 +257,55 @@
       return "你是不是邊吃宵夜邊用腳按？";
     }
 
-    function getScores() {
+    function getLocalScores() {
       try { return JSON.parse(localStorage.getItem(STORAGE_KEY) || "[]"); }
       catch (e) { return []; }
     }
 
-    function saveScore(name, sec) {
-      const list = getScores();
+    function saveLocalScore(name, sec) {
+      const list = getLocalScores();
       const idx = list.findIndex(item => item.name === name);
       if (idx >= 0) {
         if (sec < list[idx].best) {
           list[idx].best = sec;
           list[idx].comment = getComment(sec);
-          list[idx].time = new Date().toLocaleDateString("zh-TW");
         }
       } else {
-        list.push({ name, best: sec, comment: getComment(sec), time: new Date().toLocaleDateString("zh-TW") });
+        list.push({ name, best: sec, comment: getComment(sec) });
       }
       list.sort((a, b) => a.best - b.best);
       localStorage.setItem(STORAGE_KEY, JSON.stringify(list));
     }
 
-    function renderRanks() {
-      const list = getScores();
+    async function pushCloudScore(name, sec) {
+      if (!LEADERBOARD_API_URL || LEADERBOARD_API_URL.startsWith("PASTE_")) return;
+      try {
+        await fetch(LEADERBOARD_API_URL, {
+          method: "POST",
+          mode: "no-cors",
+          headers: { "Content-Type": "text/plain;charset=utf-8" },
+          body: JSON.stringify({ name, best: Number(sec.toFixed(2)), comment: getComment(sec) })
+        });
+      } catch (e) {}
+    }
+
+    async function fetchScores() {
+      if (!LEADERBOARD_API_URL || LEADERBOARD_API_URL.startsWith("PASTE_")) {
+        return { source: "local", scores: getLocalScores() };
+      }
+      try {
+        const res = await fetch(LEADERBOARD_API_URL, { cache: "no-store" });
+        const data = await res.json();
+        if (data && data.ok && Array.isArray(data.scores)) {
+          return { source: "cloud", scores: data.scores };
+        }
+      } catch (e) {}
+      return { source: "local", scores: getLocalScores() };
+    }
+
+    function renderRankRows(list) {
       rankList.innerHTML = "";
-      if (list.length === 0) {
+      if (!list.length) {
         rankList.innerHTML = `<div style="text-align:center;color:#9ca3af;padding:24px 0;">目前還沒有紀錄，快去開一槍！</div>`;
         return;
       }
@@ -296,13 +317,23 @@
             <div class="rank-num ${i === 0 ? "top1" : ""}">${i + 1}</div>
             <div>
               <div style="font-weight:700;">${item.name}</div>
-              <div class="rank-sub">${item.comment}</div>
+              <div class="rank-sub">${item.comment || getComment(Number(item.best))}</div>
             </div>
           </div>
-          <div class="rank-time">${item.best.toFixed(2)} 秒</div>
+          <div class="rank-time">${Number(item.best).toFixed(2)} 秒</div>
         `;
         rankList.appendChild(div);
       });
+    }
+
+    async function openRanks() {
+      rankSummary.textContent = "正在同步共用排行榜...";
+      rankModal.classList.remove("hidden");
+      const { source, scores } = await fetchScores();
+      rankSummary.textContent = source === "cloud"
+        ? "共用排行榜（已連線 Google 試算表，大家看到同一份）"
+        : "本機快取（尚未設定 Apps Script 網址或離線備援）";
+      renderRankRows(scores);
     }
 
     function setName() {
@@ -321,14 +352,11 @@
       nicknameInput.focus();
     });
 
-    openRankBtn.addEventListener("click", () => {
-      renderRanks();
-      rankModal.classList.remove("hidden");
-    });
+    openRankBtn.addEventListener("click", openRanks);
     closeRankBtn.addEventListener("click", () => rankModal.classList.add("hidden"));
     clearRankBtn.addEventListener("click", () => {
       localStorage.removeItem(STORAGE_KEY);
-      renderRanks();
+      openRanks();
     });
 
     function triggerAction() {
@@ -366,7 +394,8 @@
         resultMain.textContent = `反應時間測試：${diff.toFixed(2)} 秒`;
         resultComment.textContent = getComment(diff);
         statusPill.textContent = "狀態：擊中（點一下再來一場）";
-        saveScore(playerName, diff);
+        saveLocalScore(playerName, diff);
+        pushCloudScore(playerName, diff);
       }
     }
 
